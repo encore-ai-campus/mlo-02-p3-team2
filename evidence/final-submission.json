@@ -1,0 +1,29 @@
+{
+  "submission_repository": "https://github.com/encore-ai-campus/mlo-02-p3-team2",
+  "source_repository": "https://github.com/Shinkyeongho/handword_demo",
+  "source_commit": "ac7166d1d84b7a95ec9a410e0999425b7d0051b4",
+  "source_file_count": 225,
+  "submission_adjustments": [
+    "docs/publishing.md",
+    "docs/source-map.md",
+    "evidence/README.md"
+  ],
+  "source_content_policy": "Source working-tree files only; development repository Git history and runtime state excluded.",
+  "verification": {
+    "feature_tests": {
+      "passed": 7,
+      "command": "python -m unittest discover -s tests -v",
+      "scope": "synthetic feature invariants using packaged source"
+    },
+    "source_hashes": 180,
+    "credential_pattern_findings": 0,
+    "package_checks": {
+      "python": 104,
+      "json": 13,
+      "markdown": 24,
+      "local_links": 148,
+      "source_hashes": 180
+    }
+  },
+  "submission_file_count": 226
+}
