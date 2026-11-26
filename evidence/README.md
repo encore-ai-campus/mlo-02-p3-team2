@@ -27,3 +27,9 @@ Android 결과의 source_files는 ZIP 내부 3개 파일의 SHA-256입니다. �
 ## 최종 제출 근거
 
 [final-submission.json](final-submission.json)에 개발 저장소의 기준 커밋, 공식 제출 주소, 실제 실행한 함수 검사와 제출 파일 검증 결과를 기록했습니다.
+
+## 성능 자료의 수치 감사
+
+[performance-summary.json](performance-summary.json)에 저장된 복구·영상 작업 보고서의 원본 SHA-256과 재계산 결과를 보관합니다. 시작 6→최종 7건, 검사 대상 1건, 중복 재전달 3회, 작업 생성→완료 상태 갱신 9.661119초 등 시나리오별 수치입니다. 현재 운영 전체의 지연·Kafka lag·오류율로 확대 해석하지 않습니다.
+
+[산식·범위·추가 계측 조건](../docs/performance-evidence.md) · [감사 도구](../tools/audit_performance_records.py)

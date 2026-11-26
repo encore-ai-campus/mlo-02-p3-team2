@@ -1,0 +1,37 @@
+{
+  "kind": "local saved-record audit; no live service measurement",
+  "recovery": {
+    "scope": "saved single-worker Spark-restart phase; not current production totals",
+    "start_ledger_records": 6,
+    "new_target_events": 1,
+    "final_ledger_records": 7,
+    "newly_stored_unique_events": 1,
+    "target_unstored_before_restart": 1,
+    "target_unstored_after_restart": 0,
+    "duplicate_redeliveries": 3,
+    "duplicate_extra_records": 0,
+    "original_fingerprint_or_event_time_changes": 0,
+    "final_failed_state_records": 0,
+    "checkpoint_batch_ids": [
+      9,
+      10
+    ],
+    "broker_wide_offset_lag": null,
+    "basis": "snapshots plus assertions in the passed recovery scenario",
+    "source_sha256": "db0133bc1e46a414f4af5dc98546704ec57b12d5edb453838decb59b190bb885"
+  },
+  "job": {
+    "scope": "one saved coffee-video job; not mobile or ingestion-to-ledger latency",
+    "samples": 1,
+    "created_to_completed_state_seconds": 9.661119,
+    "feature_inference_ms": 3.489400027319789,
+    "expected_rejection_test_cases": {
+      "409": 1,
+      "422": 1,
+      "404": 2
+    },
+    "expected_rejection_case_count": 4,
+    "production_error_rate": null,
+    "source_sha256": "bd451b0290cd394120cda47e7068a17587a3513ff6fc711ec71b29dd1ecac87d"
+  }
+}
