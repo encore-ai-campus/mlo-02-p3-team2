@@ -1,0 +1,33 @@
+{
+  "source_repository": "https://github.com/Shinkyeongho/handword_demo",
+  "source_commit": "31b0f1e64cb4d2c4f16c64330cf4b3c399bd2873",
+  "submission_base_commit": "538ccd1d2789b4f6d3d5a7383b8642ce295dbe9f",
+  "scope": "App screen examples, visual diagrams and merged PR #3 server documentation and Kafka evidence.",
+  "preserved_submission_content": [
+    "performance evidence, audit tool and tests",
+    "submission-specific publishing and provenance documents"
+  ],
+  "updated_source_paths": [
+    "README.md",
+    "assets/app-demo/screen-01.png",
+    "assets/app-demo/screen-02.png",
+    "assets/app-demo/screen-03.png",
+    "assets/app-demo/screen-04.png",
+    "assets/app-demo/screen-05.png",
+    "assets/app-demo/screen-06.png",
+    "assets/app-demo/screen-07.png",
+    "assets/app-demo/screen-08.png",
+    "assets/app-demo/screen-09.png",
+    "assets/app-demo/screen-10.png",
+    "assets/app-demo/screen-event-overview.png",
+    "assets/diagrams/app-event-delivery.png",
+    "assets/diagrams/app-event-delivery.svg",
+    "assets/diagrams/app-learning-events.png",
+    "assets/diagrams/app-learning-events.svg",
+    "docs/app-demo.md",
+    "server/README.md",
+    "server/evidence/kafka-events-595-602.png",
+    "server/evidence/kafka-next-offset-603.png",
+    "tools/build_app_demo_diagrams.py"
+  ]
+}
