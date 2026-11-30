@@ -1,0 +1,16 @@
+{
+  "source_filename": "수어 칠판 - 최종 발표본 v12.pptx",
+  "repository_path": "presentations/final-presentation-v12.pptx",
+  "sha256": "3a5d8feb85a91a06348e4600f0aab0620e933480b39d524969a489fd5e8c48a1",
+  "bytes": 661881,
+  "slide_count": 25,
+  "source_repository": "https://github.com/Shinkyeongho/handword_demo",
+  "source_commit": "31b0f1e64cb4d2c4f16c64330cf4b3c399bd2873",
+  "content_modified": false,
+  "validation": [
+    "ZIP integrity",
+    "presentation and slide XML parsing",
+    "source/copy SHA-256 equality"
+  ],
+  "visual_review_performed": false
+}
