@@ -36,6 +36,7 @@ MediaPipe 좌표 추출·품질 검사와 kNN 학습 실험에서 시작해, 영
 - [MediaPipe 개발과 모델 실험](#mediapipe-개발과-모델-실험)
 - [모델과 좌표 처리](#모델과-좌표-처리)
 - [모바일 앱 구현 코드](#모바일-앱-구현-코드)
+- [앱 버전과 빌드](#앱-버전과-빌드)
 - [앱과 서버의 연결 방식](#앱과-서버의-연결-방식)
 - [학습 이벤트 수집](#학습-이벤트-수집)
 - [지연 이벤트와 재전송](#지연-이벤트와-재전송)
@@ -244,6 +245,40 @@ func best(_ p: [Float]) -> Float { p.enumerated().filter { $0.offset != other }.
 let mirrored = best(flipped) > best(straight)
 ```
 
+### Android · 앱의 구성
+
+Android 앱은 React Native 껍데기 안의 WebView 한 페이지가 화면·카메라·판정을 모두 맡습니다. 화면은 iPhone 앱과 같은 구성으로 옮겼고, 같은 페이지를 브라우저용 웹앱으로도 묶습니다.
+
+| 층 | 맡은 일 | 코드 |
+|---|---|---|
+| React Native 껍데기 | 카메라 권한 요청, 서버 전송 대행, 뒤로 단추, 화면 가장자리 여백 | [App.js](mobile/android/expo-board/App.js#L23-L60) |
+| 화면 | 번역·학습·본보기·따라 하기·판정 상세·동의 화면을 한 페이지로 구현 | [ui.js](mobile/android/expo-board/web/ui.js#L467-L709) · [ui.css](mobile/android/expo-board/web/ui.css) |
+| 인식 페이지 | 카메라 → MediaPipe 검출(Web Worker) → 동작 구간 → 판정 결과 전달 | [page.html](mobile/android/expo-board/engine/page.html) |
+| 판정 엔진 | iOS와 같은 규격의 좌표 조립·전처리·GRU·좌우 보완 | [core.js](mobile/android/expo-board/engine/core.js) |
+| 본보기 | iPhone의 3D 본보기를 렌더링한 장면을 낱말별 프레임으로 재생 | [build_engine.mjs](mobile/android/expo-board/tools/build_engine.mjs#L17-L23) |
+| 묶기 | 엔진·화면·모델·MediaPipe 라이브러리를 한 페이지로 묶어 앱 안에 넣음. 인터넷 없이 시작 | [build_engine.mjs](mobile/android/expo-board/tools/build_engine.mjs#L25-L47) |
+
+```mermaid
+flowchart LR
+    subgraph RN["React Native 앱 · App.js"]
+        PERM["카메라 권한 · 뒤로 단추"]
+        SEND["서버 전송 대행"]
+    end
+    subgraph WV["WebView 한 페이지"]
+        CAM["카메라 · MediaPipe 검출"]
+        CORE["판정 엔진 core.js"]
+        UI["화면 · 기록 큐 ui.js"]
+        CAM --> CORE --> UI
+    end
+    UI -- "기록 묶음" --> SEND
+    SEND -- "응답 코드" --> UI
+    SEND -- "POST /v1/events" --> API["HTTPS API"]
+```
+
+<img src="assets/app-demo/android-device-translate.png" width="200" alt="Android 실기기의 번역 화면">
+
+*Galaxy S23 FE(Android 16)에서 캡처한 번역 화면.*
+
 ### Android · 같은 엔진을 JavaScript로
 
 | 기술 구현 | 구현 내용 | 코드 |
@@ -273,6 +308,64 @@ check('모델 확률', Math.max(...fx.probabilities.map((v, i) => Math.abs(v - p
 | 화면 순회 | 시뮬레이터에서 앱을 한 바퀴 조작하며 화면을 기록 | [TourTests.swift](mobile/ios/ios-board/KSLBoardUITests/TourTests.swift) |
 | 화면 렌더링 | 앱 화면 코드를 Mac에서 그림으로 렌더링해 배치·색·글을 확인 | [snapshots/main.swift](mobile/ios/ios-board/tools/snapshots/main.swift) |
 | 프레임 속도 시험 | 좌표를 느리게 읽거나 몸 좌표를 몇 장 유지했을 때 판정이 유지되는지 폰 샘플로 비교 | [test_slow_frames.mjs](mobile/android/expo-board/tools/test_slow_frames.mjs) · [test_pose_hold.mjs](mobile/android/expo-board/tools/test_pose_hold.mjs) |
+
+## 앱 버전과 빌드
+
+두 앱은 같은 모델(`r0006`)과 같은 177값 규격을 씁니다. 아래 값은 2026-11-30에 빌드한 앱 묶음(iOS `Info.plist`, Android APK)에서 읽어 확인했습니다.
+
+### 버전과 최소 지원 OS
+
+| 항목 | iOS | Android |
+|---|---|---|
+| 앱 버전 (빌드 번호) | 1.0 (1) | 1.0.0 (1) |
+| **최소 지원 OS (빌드 설정)** | **iOS 17.0** | **Android 7.0 (API 24)** |
+| 최소 버전의 근거 | 화면 상태에 쓰는 Observation(`@Observable`)이 iOS 17부터 제공 | React Native 0.88의 기본 최소 SDK |
+| 빌드 대상 | iOS 27.2 SDK | targetSdk 36 (Android 16) · compileSdk 37 |
+| 설치·실행 기기 | iPhone 18 Pro Max (iOS 27.2) | Galaxy S23 FE (Android 16) |
+| 지원 기기 | iPhone, 세로 화면 | arm64-v8a, 세로 화면 |
+| 앱 식별자 | `com.seeolgani.kslboard` | `com.seeolgani.kslboard` |
+| 사용자에게 묻는 권한 | 카메라 | 카메라 |
+| 언어·UI | Swift 5 · SwiftUI · SceneKit | JavaScript · Expo SDK 58 · React Native 0.88.1 · react-native-webview 14.0.1 |
+| 좌표 추출 | MediaPipeTasksVision 1.0.0 (CocoaPods) | @mediapipe/tasks-vision 0.10.14 (WebView) |
+| 추론 | Core ML `ksl_r0006` | JavaScript GRU, 같은 가중치 |
+| 빌드 도구 | Xcode 27.2 · XcodeGen 2.46.0 · CocoaPods 1.17.0 | Node.js 26 · JDK 21 · Gradle 9.4.1 |
+
+설정 위치는 iOS가 [project.yml](mobile/ios/ios-board/project.yml#L6-L7)·[Podfile](mobile/ios/ios-board/Podfile#L1)·[Info.plist](mobile/ios/ios-board/Support/Info.plist), Android가 [app.json](mobile/android/expo-board/app.json)·[package.json](mobile/android/expo-board/package.json)입니다.
+
+### 빌드 순서
+
+앱 담당 환경에서 쓰는 빌드 순서입니다. 모델 가중치, MediaPipe task 파일, 본보기, 서버 설정은 저장소 밖에서 관리하므로 빌드할 때 따로 넣습니다([소스 안내](docs/source-map.md#모바일-소스와-자원)).
+
+**iOS** · `mobile/ios/ios-board`
+
+```bash
+xcodegen generate && pod install     # project.yml로 Xcode 프로젝트 생성, MediaPipe 설치
+xcodebuild -workspace KSLBoard.xcworkspace -scheme KSLBoard -configuration Debug \
+  -destination 'generic/platform=iOS' -allowProvisioningUpdates build
+xcrun devicectl device install app --device <기기> KSLBoard.app
+```
+
+**Android** · `mobile/android/expo-board`
+
+```bash
+npm install
+npm test                                  # 판정 엔진이 기준값과 같은지 확인
+npm run engine                            # 엔진·화면·모델을 한 페이지로 묶기
+npx expo prebuild --platform android      # android 폴더 생성
+mkdir -p android/app/src/main/assets/ksl && cp offline/* android/app/src/main/assets/ksl/
+(cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a)
+```
+
+### 2026-11-30 빌드 확인
+
+앱 담당 환경의 최신 소스로 두 앱을 다시 빌드했습니다.
+
+| 확인 | 결과 |
+|---|---|
+| iOS 빌드 | Xcode 27.2에서 `BUILD SUCCEEDED` |
+| iOS 설치 | iPhone 18 Pro Max에 설치, 기기에서 버전 1.0 (1) 확인 |
+| Android 엔진 시험 | 전처리 최대 차이 2.38×10⁻⁷, 확률 최대 차이 7.64×10⁻⁸, 기대 낱말 '감사' 일치 |
+| Android APK | Gradle `BUILD SUCCESSFUL`, arm64-v8a, 최소 SDK 24·대상 SDK 36 확인 |
 
 ## 앱과 서버의 연결 방식
 
@@ -566,7 +659,7 @@ Spark 시제품은 foreachBatch에서 이벤트의 종류·버전·필수 ID를 
 |---|---|---|
 | **신경호** | 데이터·파이프라인 개발 및 DB | 녹화·MediaPipe 좌표 처리·손 배정·특징 변환·kNN 실험, 영상 작업·Kafka·Spark·복구 실습, MongoDB·PrivateLink·TLS 연결, 원장 대조·조회 인덱스·DB 예외 시험 |
 | **이종연** | 메인 서버 | AWS EC2·Docker·Caddy HTTPS, FastAPI 인증·입력 검증, Kafka·Spark 상시 작업, 학습 지표·재처리·재시작 운영 |
-| **김형준** | 앱 개발 | iOS·Android 앱, MediaPipe·r0006 추론 연동, 전처리·학습 UI·본보기, Outbox·재전송, 이벤트 규격·실기기 전송 확인 · [구현 코드](#모바일-앱-구현-코드) · [서버 연결](#앱과-서버의-연결-방식) |
+| **김형준** | 앱 개발 | iOS·Android 앱, MediaPipe·r0006 추론 연동, 전처리·학습 UI·본보기, Outbox·재전송, 이벤트 규격·실기기 전송 확인 · [구현 코드](#모바일-앱-구현-코드) · [버전·빌드](#앱-버전과-빌드) · [서버 연결](#앱과-서버의-연결-방식) |
 
 협업의 공통 추적 키는 event_id입니다. 앱의 전송 로그와 HTTP 응답, 서버의 Kafka 파티션·오프셋, DB 원장의 ID·원문을 함께 대조해 수신·처리·저장 구간을 검증했습니다.
 
