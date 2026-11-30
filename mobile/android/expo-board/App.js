@@ -47,6 +47,8 @@ function Shell() {
     if (m.type === 'back' && !m.handled) BackHandler.exitApp();
     if (m.type === 'perf') console.log('[속도]', JSON.stringify(m));
     if (m.type !== 'post') return;
+    // 기록 묶음이 아닌 것, 지나치게 큰 것은 보내지 않는다 (키가 붙는 요청이라 아무 글이나 실어 보내지 않게)
+    if (typeof m.body !== 'string' || m.body.length > 2_000_000 || !m.body.startsWith('{')) return;
     // 학습 기록 묶음을 서버로 보내고 응답 코드를 페이지에 돌려준다. 서버 주소와 키는 페이지에 넘기지 않는다
     let status = 0;
     if (config.BaseURL && config.APIKey) {
@@ -77,7 +79,9 @@ function Shell() {
           allowUniversalAccessFromFileURLs
           injectedJavaScriptBeforeContentLoaded={edges + '; true;'}
           injectedJavaScript={edges + '; window.dispatchEvent(new Event("resize")); true;'}
-          originWhitelist={['*']}
+          originWhitelist={['file://*', 'https://localhost', 'about:*']}
+          onShouldStartLoadWithRequest={(request) => allowed(request.url)}
+          setSupportMultipleWindows={false}
           javaScriptEnabled
           domStorageEnabled
           allowsInlineMediaPlayback
@@ -94,5 +98,8 @@ function Shell() {
     </View>
   );
 }
+
+// 앱 안에 넣어 둔 페이지만 연다. 다른 주소로는 넘어가지 않는다 (바깥 페이지가 뜨면 그 페이지가 기록 보내기를 부를 수 있다)
+const allowed = (url) => url.startsWith('file:///android_asset/ksl/') || url.startsWith('https://localhost/') || url.startsWith('about:');
 
 const s = StyleSheet.create({ root: { flex: 1, backgroundColor: '#1b4332' } });

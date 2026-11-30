@@ -23,7 +23,8 @@
       "package": "com.seeolgani.kslboard",
       "permissions": [
         "CAMERA"
-      ]
+      ],
+      "allowBackup": false
     },
     "web": {
       "favicon": "./assets/favicon.png"

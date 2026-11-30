@@ -21,9 +21,16 @@ struct ServerConfig: Sendable {
         func text(_ key: String, _ fallback: String) -> String {
             ((file[key] as? String) ?? fallback).trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // 실행 인자로 주소와 키를 바꾸는 것은 개발용 빌드에서만 된다 (배포용에서는 키가 다른 주소로 가지 않게)
+        #if DEBUG
         let address = defaults.string(forKey: "serverURL") ?? text("BaseURL", "")
+        let key = defaults.string(forKey: "serverKey") ?? text("APIKey", "")
+        #else
+        let address = text("BaseURL", "")
+        let key = text("APIKey", "")
+        #endif
         let url = URL(string: address).flatMap { $0.scheme?.hasPrefix("http") == true && $0.host != nil ? $0 : nil }
-        return ServerConfig(baseURL: url, apiKey: defaults.string(forKey: "serverKey") ?? text("APIKey", ""),
+        return ServerConfig(baseURL: url, apiKey: key,
                             eventsPath: text("EventsPath", "/v1/events"), samplesPath: text("SamplesPath", ""),
                             batchSize: min(max((file["BatchSize"] as? Int) ?? 100, 1), 500))
     }

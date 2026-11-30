@@ -49,19 +49,28 @@ final class AvatarScene {
     /// 뼈마다 마지막으로 준 방향. 같은 방향을 뜻하는 두 값(q와 -q)이 번갈아 나오면 사이를 잇는 동안 살갗이 늘어나 보여서 부호를 맞춘다
     private var lastTurn: [Int: simd_quatf] = [:]
 
-    private enum Driver {
-        /// 뼈가 가리키는 방향(쉬는 자세에서 restDirection)을 좌표의 두 점 사이 방향에 맞춘다
-        case arm(Side, restDirection: SIMD3<Float>, upper: Bool)
+    private indirect enum Driver {
+        /// 손가락 마디 보조 뼈: 그 마디가 도는 양의 절반만 돈다. 마디 한가운데 살갗이 이 뼈에 묶여 있어 주먹을 쥐어도 마디가 납작해지지 않는다
+        /// (모형에 knuckle_h 뼈가 있을 때만 쓴다. tools/avatar/knuckles.py)
+        case half(Driver)
+        /// 뼈가 가리키는 방향(쉬는 자세에서 restDirection)을 좌표의 두 점 사이 방향에 맞춘다.
+        /// 위팔은 거기에 더해 제 축으로 도는 양(roll)의 첫 몫을 받는다. rollCount가 0이면 돌지 않는다 (비틀림 뼈가 없는 옛 모형)
+        case arm(Side, restDirection: SIMD3<Float>, upper: Bool, restHinge: SIMD3<Float>, rollCount: Int)
+        /// 위팔의 비틀림 뼈: 팔꿈치가 접히는 축이 좌표의 팔이 접힌 면에 맞도록 위팔이 제 축으로 도는 양을 나눠 받는다 (count개 가운데 order번째)
+        case roll(Side, restHinge: SIMD3<Float>, order: Int, count: Int)
+        /// 팔꿈치 보조 뼈: 아래팔이 접힌 각도의 절반만 돈다. 팔꿈치 살갗의 가운데가 이 뼈에 묶여 있어 접어도 납작해지지 않는다
+        case halfBend(Side, restDirection: SIMD3<Float>)
         /// 엄지 마디: 좌표의 마디 방향을 향하되, 쉬는 자세에서 limit(라디안)보다 더 꺾이지는 않는다
-        case finger(Side, restDirection: SIMD3<Float>, from: Int, to: Int, limit: Float)
+        case finger(Side, restDirection: SIMD3<Float>, from: Int, to: Int, limit: Float, wrist: Int, restFrame: simd_float3x3, wrapped: SIMD3<Float>)
         /// 손가락 뿌리 마디: 손바닥 쪽으로 굽히는 각도만 좌표에서 가져온다 (a는 뿌리, b는 다음 마디)
         case knuckle(Side, wrist: Int, restFrame: simd_float3x3, a: Int, b: Int, restAngle: Float)
         /// 손가락 가운데·끝 마디: 앞 마디와 이루는 각도만큼만 손바닥 쪽으로 굽힌다. 사람 손가락처럼 한 방향으로만 접힌다
         case bend(Side, wrist: Int, a: Int, b: Int, c: Int, restFrame: simd_float3x3, restAngle: Float, limit: Float)
         /// 손바닥 방향 전체. restFrame은 쉬는 자세의 손바닥 틀
         case palm(Side, restFrame: simd_float3x3)
-        /// 아래팔 끝: 손목이 돌아간 만큼의 절반을 나눠 가진다 (손목만 비틀리면 살갗이 꼬인다)
-        case twist(Side, wrist: Int, restFrame: simd_float3x3)
+        /// 아래팔의 비틀림 뼈: 손목이 아래팔 축으로 돌아간 양을 손목까지 count 군데로 나눠 받는다 (order번째).
+        /// 한 군데서 다 받으면 살갗이 사탕 껍질처럼 꼬인다. center는 사람 아래팔이 돌 수 있는 범위의 가운데(라디안)
+        case twist(Side, restFrame: simd_float3x3, order: Int, count: Int, center: Float)
         case head
     }
 
@@ -69,25 +78,44 @@ final class AvatarScene {
         scene.rootNode.addChildNode(turn)
         load()
 
-        // 빛: 고르게 밝히는 빛과 앞 위에서 비추는 빛, 뒤에서 윤곽을 살리는 빛
-        func light(_ type: SCNLight.LightType, _ intensity: CGFloat, _ angles: SCNVector3 = SCNVector3Zero) {
+        // 빛. 사람처럼 보이려면 살갗에 둘레의 빛이 비쳐야 한다: 위가 밝고 아래가 어두운 방을 둘레 빛으로 두고,
+        // 앞 위에서 비추는 빛에는 부드러운 그림자를 켠다 (턱 밑, 손가락 사이에 그늘이 져야 덩어리로 보인다)
+        scene.lightingEnvironment.contents = Self.surroundings()
+        scene.lightingEnvironment.intensity = dark ? 0.95 : 1.1
+        @discardableResult
+        func light(_ type: SCNLight.LightType, _ intensity: CGFloat, _ angles: SCNVector3 = SCNVector3Zero) -> SCNLight {
             let node = SCNNode()
-            node.light = SCNLight()
-            node.light?.type = type
-            node.light?.intensity = intensity
+            let light = SCNLight()
+            light.type = type
+            light.intensity = intensity
+            node.light = light
             node.eulerAngles = angles
             scene.rootNode.addChildNode(node)
+            return light
         }
-        light(.ambient, dark ? 430 : 480)
-        light(.directional, dark ? 620 : 700, SCNVector3(-0.55, 0.45, 0))
-        light(.directional, 260, SCNVector3(-0.2, -0.9, 0))
-        light(.directional, 220, SCNVector3(-0.6, 3.0, 0))
+        light(.ambient, 90)
+        let key = light(.directional, dark ? 760 : 850, SCNVector3(-0.55, 0.45, 0))
+        key.castsShadow = true
+        key.shadowMode = .forward
+        key.shadowRadius = 9
+        key.shadowSampleCount = 24
+        key.shadowMapSize = CGSize(width: 2048, height: 2048)
+        key.shadowColor = PlatformColor(white: 0, alpha: 0.3)
+        key.shadowBias = 3
+        light(.directional, 150, SCNVector3(-0.2, -0.9, 0))
+        light(.directional, 300, SCNVector3(-0.6, 3.0, 0))
 
         let camera = SCNCamera()
         // 좁은 화각으로 멀리서 본다. 화각이 넓으면 앞으로 내민 손이 몸보다 크게 그려져 손가락이 길어 보인다
         camera.fieldOfView = Self.fieldOfView
         camera.zNear = 0.1
         camera.zFar = 20
+        // 접힌 자리(목과 턱 사이, 손가락 사이, 옷 주름)를 살짝 어둡게 한다
+        camera.screenSpaceAmbientOcclusionIntensity = 0.55
+        camera.screenSpaceAmbientOcclusionRadius = 0.035
+        camera.screenSpaceAmbientOcclusionBias = 0.01
+        camera.screenSpaceAmbientOcclusionDepthThreshold = 0.05
+        camera.screenSpaceAmbientOcclusionNormalThreshold = 0.3
         cameraNode.camera = camera
         scene.rootNode.addChildNode(cameraNode)
         aim(aspect: 1.2)
@@ -122,7 +150,7 @@ final class AvatarScene {
         func turned(_ arm: AvatarFrame.Arm, _ reach: Reach?) -> AvatarFrame.Arm {
             let fitted = reach.map { Self.fit(arm, to: $0, face: shown.faceWidth > 0.02 ? (shown.face, shown.faceWidth) : nil, modelFace: modelFace) } ?? arm
             return AvatarFrame.Arm(shoulder: toRig * fitted.shoulder, elbow: toRig * fitted.elbow, wrist: toRig * fitted.wrist,
-                                   hand: fitted.hand.map { toRig * $0 }, shape: arm.shape, curl: arm.curl, handOK: arm.handOK)
+                                   hand: fitted.hand.map { toRig * $0 }, shape: arm.shape, curl: arm.curl, handOK: arm.handOK, fist: arm.fist)
         }
         // 구간 내내 손이 한 번도 안 잡힌 팔은 화면 밖에 있던 것이다. 팔꿈치·손목 좌표를 믿을 수 없어서 내린 자세로 둔다
         frame.right = turned(shown.right.hand.isEmpty ? Self.down(.right) : shown.right, reach[.right])
@@ -156,6 +184,66 @@ final class AvatarScene {
                 print(String(format: "HAND L 손등 (%.3f %.3f %.3f) 첫마디 (%.3f %.3f %.3f) 손등↔첫마디 %.0f° 첫↔둘째 %.0f° | curl %@", palm.x, palm.y, palm.z, one.x, one.y, one.z, deg(palm, one), deg(one, two),
                              shown.left.curl.count == 4 ? String(format: "%.2f %.2f %.2f", shown.left.curl[1].x, shown.left.curl[1].y, shown.left.curl[1].z) : "없음"))
             }
+            // 오른손: 손가락마다 손등↔첫마디, 첫↔둘째, 둘째↔끝마디(끝 뼈의 방향) 각도와, 첫마디가 손바닥 쪽으로 간 정도
+            if let w = at("wrist_R"), let i5 = at("finger2_1_R"), let p17 = at("finger5_1_R") {
+                var text = "RH"
+                for f in 2...5 {
+                    guard let k = at("finger\(f)_1_R"), let m = at("finger\(f)_2_R"), let e = at("finger\(f)_3_R"),
+                          let ei = joints.firstIndex(where: { $0.node.name == "finger\(f)_3_R" }) else { continue }
+                    func deg(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float { acos(simd_dot(simd_normalize(a), simd_normalize(b)).clamped(-1, 1)) * 180 / .pi }
+                    let palm = k.1 - w.1, one = m.1 - k.1, two = e.1 - m.1
+                    // 끝 뼈가 쉬는 자세에서 가리키던 방향(둘째 마디와 거의 같다)을 지금 자세로 옮긴 것
+                    let restDir = simd_normalize(joints[ei].position - joints[joints[ei].parent].position)
+                    let three = Self.rotationPart(current[ei]) * Self.rotationPart(joints[ei].restRig).transpose * restDir
+                    let normal = simd_normalize(simd_cross(i5.1 - w.1, p17.1 - w.1))
+                    text += String(format: " | f%d %.0f/%.0f/%.0f n%+.2f", f, deg(palm, one), deg(one, two), deg(two, three), simd_dot(simd_normalize(one), normal))
+                }
+                // 엄지: 세 마디가 지금 가리키는 방향(손바닥 틀 기준)과 주먹 정도
+                if let wi = joints.firstIndex(where: { $0.node.name == "wrist_R" }), let m3 = at("finger3_1_R"),
+                   let now = Self.frame(wrist: w.1, index: i5.1, pinky: p17.1, middle: m3.1) {
+                    _ = wi
+                    for seg in 1...3 {
+                        if let a = at("finger1_\(seg)_R"), let b = seg < 3 ? at("finger1_\(seg + 1)_R") : nil {
+                            let d = now.transpose * simd_normalize(b.1 - a.1)
+                            text += String(format: " | 엄지%d (%.2f %.2f %.2f)", seg, d.x, d.y, d.z)
+                        }
+                    }
+                    text += String(format: " 주먹 %.2f", shown.right.fist)
+                }
+                let c = shown.right.curl
+                print(text, c.count == 4 ? c.map { String(format: "(%.0f %.0f %.0f)", $0.x * 57.3, $0.y * 57.3, $0.z * 57.3) }.joined(separator: " ") : "curl 없음")
+            }
+            // 팔의 비틀림: 팔꿈치가 접힌 각도, 팔꿈치 축이 어긋난 양(위팔이 돌아야 했던 양), 아래팔이 비틀린 양
+            for tag in ["R", "L"] {
+                func find(_ name: String) -> Int? { joints.firstIndex { $0.node.name == name } }
+                guard let u1 = find("upperarm01_\(tag)"), let u2 = find("upperarm02_\(tag)"), let l1 = find("lowerarm01_\(tag)"),
+                      let l2 = find("lowerarm02_\(tag)"), let wr = find("wrist_\(tag)") else { continue }
+                func turnOf(_ i: Int) -> simd_float3x3 { Self.rotationPart(current[i]) * Self.rotationPart(joints[i].restRig).transpose }
+                func twist(_ q: simd_quatf, about n: SIMD3<Float>) -> Float {
+                    let along = simd_dot(q.imag, n)
+                    return 2 * atan2(along, q.real) * 180 / .pi
+                }
+                func wrap(_ d: Float) -> Float { d > 180 ? d - 360 : (d < -180 ? d + 360 : d) }
+                let restU = simd_normalize(joints[l1].position - joints[u1].position), restF = simd_normalize(joints[wr].position - joints[l1].position)
+                let restHinge = simd_normalize(simd_cross(restU, restF))
+                let u = simd_normalize(current[l1].columns.3.xyz - current[u1].columns.3.xyz)
+                let f = simd_normalize(current[wr].columns.3.xyz - current[l1].columns.3.xyz)
+                let bend = acos(simd_dot(u, f).clamped(-1, 1)) * 180 / .pi
+                let hingeNow = turnOf(u2) * restHinge, hingeWant = simd_normalize(simd_cross(u, f))
+                let humeral = atan2(simd_dot(simd_cross(hingeNow, hingeWant), u), simd_dot(hingeNow, hingeWant)) * 180 / .pi
+                let elbowTwist = wrap(twist(simd_quatf(turnOf(l1) * turnOf(u2).transpose), about: u))
+                // 아래팔: 팔꿈치 쪽 뼈에서 손목까지, 이웃한 뼈끼리 비틀린 양. 가장 큰 값이 살갗이 꼬이는 정도를 정한다
+                let chain = [l1] + ["lowerarm_t1_\(tag)", "lowerarm02_\(tag)", "lowerarm_t3_\(tag)"].compactMap(find) + [wr]
+                _ = l2
+                let steps = zip(chain, chain.dropFirst()).map { wrap(twist(simd_quatf(turnOf($1) * turnOf($0).transpose), about: f)) }
+                let most = steps.max { abs($0) < abs($1) } ?? 0
+                // 위팔: 어깨 쪽부터 이웃한 뼈끼리 제 축으로 돌아간 양
+                let upperChain = [u1] + ["upperarm_t1_\(tag)"].compactMap(find) + [u2]
+                let upperSteps = zip(upperChain, upperChain.dropFirst()).map { wrap(twist(simd_quatf(turnOf($1) * turnOf($0).transpose), about: u)) }
+                let arm = tag == "R" ? shown.right : shown.left
+                print(String(format: "TW %@ 접힘 %.0f 축어긋남 %.0f 팔꿈치비틀림 %.0f 아래팔전체 %.0f 한군데최대 %.0f 위팔한군데최대 %.0f 손 %@", tag, bend, humeral, elbowTwist,
+                             steps.reduce(0, +), most, upperSteps.max { abs($0) < abs($1) } ?? 0, arm.handOK ? "O" : "X"))
+            }
             var line = "DBG"
             for (a, b) in [("wrist_R", "finger3_1_R"), ("finger3_1_R", "finger3_2_R"), ("finger3_2_R", "finger3_3_R"), ("lowerarm01_R", "wrist_R"), ("upperarm01_R", "lowerarm01_R")] {
                 if let p = at(a), let q = at(b) {
@@ -181,20 +269,48 @@ final class AvatarScene {
         }
 
         switch driver {
-        case let .arm(side, restDirection, upper):
-            let a = arm(side)
-            return upper ? swing(restDirection, to: a.elbow - a.shoulder) : swing(restDirection, to: a.wrist - a.elbow)
+        case let .half(whole):
+            guard let turn = rotation(whole, joint: joint, world: world, frame: frame, current: current) else { return nil }
+            return simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), turn, 0.5)
 
-        case let .finger(side, restDirection, from, to, limit):
+        case let .arm(side, restDirection, upper, restHinge, rollCount):
+            let a = arm(side)
+            guard upper else { return swing(restDirection, to: a.wrist - a.elbow) }
+            guard let turned = swing(restDirection, to: a.elbow - a.shoulder) else { return nil }
+            guard rollCount > 0, let roll = Self.roll(hinge: simd_act(turned, now * restHinge), arm: a) else { return turned }
+            return simd_quatf(angle: roll.angle * roll.weight / Float(rollCount), axis: roll.axis) * turned
+
+        case let .roll(side, restHinge, order, count):
+            guard let roll = Self.roll(hinge: now * restHinge, arm: arm(side)) else { return nil }
+            // 앞의 뼈들이 weight/count씩 받고 남은 양에서 제 몫을 받는다. 마지막 뼈까지 가면 모두 weight만큼 돈 것이 된다
+            return simd_quatf(angle: roll.angle * roll.weight / (Float(count) - Float(order) * roll.weight), axis: roll.axis)
+
+        case let .halfBend(side, restDirection):
+            let a = arm(side)
+            guard let whole = swing(restDirection, to: a.wrist - a.elbow) else { return nil }
+            return simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), whole, 0.5)
+
+        case let .finger(side, restDirection, from, to, limit, wrist, restFrame, wrapped):
             let hand = arm(side).hand
-            guard arm(side).handOK, hand.count == SignSpec.handPoints, let turn = swing(restDirection, to: hand[to] - hand[from]) else { return nil }
-            return turn.angle > limit ? simd_quatf(angle: limit, axis: turn.axis) : turn
+            guard arm(side).handOK, hand.count == SignSpec.handPoints else { return nil }
+            var target = hand[to] - hand[from]
+            var most = limit
+            // 주먹: 엄지를 좌표 대신 주먹을 감싸는 방향(손바닥 틀 기준)으로 둔다. 주먹에서는 엄지 좌표가 가장 흔들리고,
+            // 그대로 따르면 엄지가 밖으로 뻗거나 춤을 춘다
+            let fist = arm(side).fist
+            if fist > 0, simd_length(target) > 0.0005 {
+                let palmNow = Self.rotationPart(current[wrist]) * Self.rotationPart(joints[wrist].restRig).transpose
+                target = simd_mix(simd_normalize(target), simd_normalize(palmNow * (restFrame * wrapped)), SIMD3(repeating: fist))
+                most = limit + (1.7 - limit) * fist
+            }
+            guard let turn = swing(restDirection, to: target) else { return nil }
+            return turn.angle > most ? simd_quatf(angle: most, axis: turn.axis) : turn
 
         case let .knuckle(side, wrist, restFrame, a, _, restAngle):
             let curl = arm(side).curl
             guard curl.count == 4 else { return nil }
             // 손을 믿을 수 없는 장면에서는 힘을 뺀 손 모양으로 둔다
-            let flex = arm(side).handOK ? curl[(a - 5) / 4].x.clamped(-0.2, 1.6) : 0.3
+            let flex = arm(side).handOK ? curl[(a - 5) / 4].x.clamped(-0.2, 1.65) : 0.3
             return hinge(side, wrist: wrist, restFrame: restFrame, by: flex - restAngle, current: current)
 
         case let .bend(side, wrist, a, _, _, restFrame, restAngle, limit):
@@ -211,19 +327,23 @@ final class AvatarScene {
             // 손바닥 틀이 쉬는 자세에서 돌아가야 할 양에서, 이미 돌아가 있는 양을 뺀다
             return simd_quatf(target * restFrame.transpose * now.transpose)
 
-        case let .twist(side, wrist, restFrame):
+        case let .twist(side, restFrame, order, count, center):
             let a = arm(side)
             guard a.handOK, let target = Self.palmFrame(a.hand) else { return nil }
             let axis = a.wrist - a.elbow
             guard simd_length(axis) > 0.0005 else { return nil }
-            // 손목 뼈가 지금 자세에서 더 돌아가야 하는 양 가운데, 아래팔 축을 도는 성분의 절반
-            let wristNow = Self.rotationPart(world * joints[wrist].rest) * Self.rotationPart(joints[wrist].restRig).transpose
-            let more = simd_quatf(target * restFrame.transpose * wristNow.transpose)
+            // 이 뼈 아래로 아무것도 더 돌지 않으면 손목도 이 뼈만큼만 돌아가 있다.
+            // 손바닥이 거기서 더 돌아야 하는 양 가운데 아래팔 축을 도는 성분을, 손목까지 남은 뼈 수로 나눈다
+            let more = simd_quatf(target * restFrame.transpose * now.transpose)
             let n = simd_normalize(axis)
-            let along = simd_dot(more.imag, n)
-            let whole = simd_quatf(ix: n.x * along, iy: n.y * along, iz: n.z * along, r: more.real)
-            guard simd_length(whole.vector) > 0.0001 else { return nil }
-            return simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), simd_normalize(whole), 0.5)
+            var angle = 2 * atan2(simd_dot(more.imag, n), more.real)
+            // 같은 방향을 +150°로도 -210°로도 갈 수 있다. 사람 아래팔이 도는 쪽(범위의 가운데가 center)으로 간다.
+            // 가까운 쪽으로만 가면 손바닥이 반 바퀴 근처일 때 살갗이 반대로 휙 뒤집힌다
+            let left = Float(count - order)
+            let middle = center * left / Float(count)
+            while angle > middle + .pi { angle -= 2 * .pi }
+            while angle < middle - .pi { angle += 2 * .pi }
+            return simd_quatf(angle: angle / left, axis: n)
 
         case .head:
             let want = simd_quatf(angle: frame.headYaw, axis: toRig * SIMD3(0, 1, 0)) * simd_quatf(angle: frame.headRoll, axis: toRig * SIMD3(0, 0, 1))
@@ -290,7 +410,16 @@ final class AvatarScene {
                     material.roughness.contents = 0.9
                     material.metalness.contents = 0.0
                 }
-                if name.contains("body") { material.roughness.contents = 0.62 }
+                if name.contains("body") { material.roughness.contents = 0.52 }
+                if name.contains("nail") { material.roughness.contents = 0.3 }
+                if name.contains("teeth") { material.roughness.contents = 0.35 }
+                // 눈: 젖은 겉면이라 빛이 또렷하게 맺혀야 살아 있는 눈으로 보인다
+                if name.contains("poly") || (name.contains("eye") && !name.contains("eyebrow") && !name.contains("eyelash")) {
+                    material.roughness.contents = 0.12
+                    material.metalness.contents = 0.0
+                    material.clearCoat.contents = 0.55
+                    material.clearCoatRoughness.contents = 0.06
+                }
             }
         }
 
@@ -324,15 +453,30 @@ final class AvatarScene {
                 reach[side] = Reach(shoulder: fromRig * (joints[upper].position - center),
                                     upper: simd_distance(joints[upper].position, joints[lower].position),
                                     lower: simd_distance(joints[lower].position, joints[wrist].position))
-                drivers[upper] = .arm(side, restDirection: simd_normalize(joints[lower].position - joints[upper].position), upper: true)
-                drivers[lower] = .arm(side, restDirection: simd_normalize(joints[wrist].position - joints[lower].position), upper: false)
+                let restUpper = simd_normalize(joints[lower].position - joints[upper].position)
+                let restLower = simd_normalize(joints[wrist].position - joints[lower].position)
+                // 팔꿈치가 접히는 축. 모형의 쉬는 자세는 팔꿈치가 44° 접혀 있어서 위팔과 아래팔이 이루는 면에서 구할 수 있다
+                let restHinge = simd_normalize(simd_cross(restUpper, restLower))
+                // 비틀림 뼈가 든 모형(tools/avatar/joints.py)이면 위팔이 제 축으로 도는 양을 위팔의 뼈들이 나눠 받는다.
+                // 그 뼈들이 어깨→팔꿈치 선 위에 있어야 돌려도 팔꿈치 자리가 안 움직이므로, 옛 모형에서는 하지 않는다
+                let fitted = index["upperarm_t1_\(tag)"] != nil
+                let rolls = fitted ? ["upperarm_t1_\(tag)", "upperarm02_\(tag)"].compactMap { index[$0] } : []
+                drivers[upper] = .arm(side, restDirection: restUpper, upper: true, restHinge: restHinge, rollCount: rolls.isEmpty ? 0 : rolls.count + 1)
+                for (n, bone) in rolls.enumerated() { drivers[bone] = .roll(side, restHinge: restHinge, order: n + 1, count: rolls.count + 1) }
+                drivers[lower] = .arm(side, restDirection: restLower, upper: false, restHinge: restHinge, rollCount: 0)
+                if let helper = index["elbow_h_\(tag)"] { drivers[helper] = .halfBend(side, restDirection: restLower) }
                 if let w = position("wrist_\(tag)"), let i = position("finger2_1_\(tag)"),
                    let p = position("finger5_1_\(tag)"), let m = position("finger3_1_\(tag)"),
                    let restFrame = Self.frame(wrist: w, index: i, pinky: p, middle: m) {
                     drivers[wrist] = .palm(side, restFrame: restFrame)
-                    if let end = index["lowerarm02_\(tag)"] { drivers[end] = .twist(side, wrist: wrist, restFrame: restFrame) }
+                    let twists = ["lowerarm_t1_\(tag)", "lowerarm02_\(tag)", "lowerarm_t3_\(tag)"].compactMap { index[$0] }
+                    let center = fitted ? Self.twistCenter * (side == .left ? 1 : -1) : 0
+                    for (n, bone) in twists.enumerated() {
+                        drivers[bone] = .twist(side, restFrame: restFrame, order: n, count: twists.count + 1, center: center)
+                    }
                 }
-                if let end = index["lowerarm02_\(tag)"] { addBand(to: joints[end].node, toward: joints[wrist].rest.columns.3.xyz, color: band) }
+                // 손목 띠는 손목 바로 위 뼈에 붙인다
+                if joints[wrist].parent >= 0 { addBand(to: joints[joints[wrist].parent].node, toward: joints[wrist].rest.columns.3.xyz, color: band) }
             }
             // 손가락. 좌표의 손 깊이는 어림한 값이라 마디 방향을 그대로 따르면 손가락이 뒤나 옆으로 꺾인다.
             // 그래서 네 손가락은 굽힌 각도만 가져와 손바닥 쪽으로만 접고, 엄지는 꺾이는 양에 한도를 둔다
@@ -345,7 +489,8 @@ final class AvatarScene {
                 let direction = position("finger1_\(segment + 1)_\(tag)").map { $0 - here }
                     ?? (joints[bone].parent >= 0 ? here - joints[joints[bone].parent].position : SIMD3(0, 0, 1))
                 drivers[bone] = .finger(side, restDirection: simd_normalize(direction), from: segment, to: segment + 1,
-                                        limit: segment == 1 ? 0.9 : 0.8)
+                                        limit: segment == 1 ? 0.9 : 0.8, wrist: wrist, restFrame: restFrame,
+                                        wrapped: Self.wrappedThumb[side == .left ? 0 : 1][segment - 1])
             }
             for finger in 2...5 {
                 let first = 5 + (finger - 2) * 4
@@ -356,8 +501,12 @@ final class AvatarScene {
                 let restKnuckle = atan2(side == .left ? inPalm.z : -inPalm.z, inPalm.y)
                 let restBend = acos(simd_dot(simd_normalize(b - a), simd_normalize(c - b)).clamped(-1, 1))
                 drivers[one] = .knuckle(side, wrist: wrist, restFrame: restFrame, a: first, b: first + 1, restAngle: restKnuckle)
-                drivers[two] = .bend(side, wrist: wrist, a: first, b: first + 1, c: first + 2, restFrame: restFrame, restAngle: restBend, limit: 1.9)
-                drivers[three] = .bend(side, wrist: wrist, a: first + 1, b: first + 2, c: first + 3, restFrame: restFrame, restAngle: 0.12, limit: 1.4)
+                drivers[two] = .bend(side, wrist: wrist, a: first, b: first + 1, c: first + 2, restFrame: restFrame, restAngle: restBend, limit: 2.1)
+                drivers[three] = .bend(side, wrist: wrist, a: first + 1, b: first + 2, c: first + 3, restFrame: restFrame, restAngle: 0.12, limit: 1.55)
+                // 마디 보조 뼈가 있으면 그 마디의 절반만큼 돌린다
+                for (n, bone) in [one, two, three].enumerated() {
+                    if let helper = index["knuckle_h\(finger)_\(n + 1)_\(tag)"], let whole = drivers[bone] { drivers[helper] = .half(whole) }
+                }
             }
         }
         if let head = index["head"] { drivers[head] = .head }
@@ -382,7 +531,8 @@ final class AvatarScene {
         material.emission.intensity = 0.25
         tube.firstMaterial = material
         let node = SCNNode(geometry: tube)
-        node.simdPosition = wrist * 0.8
+        // 손목에서 2.3cm 위. 붙이는 뼈의 길이가 모형마다 달라서 거리로 정한다
+        node.simdPosition = wrist * max(0, 1 - 0.023 / length)
         node.simdOrientation = Self.shortest(from: SIMD3(0, 1, 0), to: wrist / length)
         bone.addChildNode(node)
     }
@@ -423,7 +573,28 @@ final class AvatarScene {
         if simd_length(pole) < 0.001 { pole = SIMD3(1, 0, 0) }
         let wrist = start + toWrist
         return AvatarFrame.Arm(shoulder: start, elbow: start + direction * along + simd_normalize(pole) * out, wrist: wrist,
-                               hand: arm.hand.map { $0 - arm.wrist + wrist }, shape: arm.shape, curl: arm.curl, handOK: arm.handOK)
+                               hand: arm.hand.map { $0 - arm.wrist + wrist }, shape: arm.shape, curl: arm.curl, handOK: arm.handOK, fist: arm.fist)
+    }
+
+    /// 아래팔이 도는 범위의 가운데 (왼팔 기준, 라디안). 모형의 쉬는 자세는 손바닥이 아래를 본다(엎침).
+    /// 거기서 손바닥을 위로 뒤집는 쪽(왼팔은 -)으로는 반 바퀴까지 돌고 반대쪽으로는 거의 못 돈다
+    private static let twistCenter: Float = -70 * .pi / 180
+
+    /// 위팔이 제 축으로 더 돌아야 하는 양. hinge는 지금 자세에서 팔꿈치가 접히는 축이다.
+    /// 팔꿈치는 한쪽으로만 접히므로 그 축은 좌표의 위팔과 아래팔이 이루는 면에 수직이어야 한다. 축이 어긋난 채로 아래팔만 돌리면
+    /// 팔꿈치가 옆으로 꺾이면서 꼬인다. 팔이 거의 펴져 있으면 면을 정할 수 없어서 weight가 0에 가까워진다
+    private static func roll(hinge: SIMD3<Float>, arm: AvatarFrame.Arm) -> (angle: Float, weight: Float, axis: SIMD3<Float>)? {
+        let upper = arm.elbow - arm.shoulder, lower = arm.wrist - arm.elbow
+        guard simd_length(upper) > 0.0005, simd_length(lower) > 0.0005 else { return nil }
+        let axis = simd_normalize(upper)
+        let want = simd_cross(axis, simd_normalize(lower))      // 길이는 sin(접힌 각도)
+        let sine = simd_length(want)
+        let t = ((sine - 0.15) / 0.35).clamped(0, 1)
+        let weight = t * t * (3 - 2 * t)
+        let have = hinge - simd_dot(hinge, axis) * axis
+        guard weight > 0, simd_length(have) > 0.001 else { return nil }
+        let from = simd_normalize(have), to = want / sine
+        return (atan2(simd_dot(simd_cross(from, to), axis), simd_dot(from, to)), weight, axis)
     }
 
     /// 손 21점에서 손바닥 틀을 만든다
@@ -431,6 +602,13 @@ final class AvatarScene {
         guard hand.count == SignSpec.handPoints else { return nil }
         return frame(wrist: hand[0], index: hand[5], pinky: hand[17], middle: hand[9])
     }
+
+    /// 주먹을 감싼 엄지의 세 마디 방향 (손바닥 틀 기준, 왼손·오른손). Blender에서 엄지 끝이 접힌 집게·가운뎃손가락 위에
+    /// 얹히도록 풀어서 구했다 (tools/avatar/README.md). 모형의 손을 바꾸면 다시 구해야 한다
+    private static let wrappedThumb: [[SIMD3<Float>]] = [
+        [SIMD3(-0.410, 0.363, 0.837), SIMD3(0.387, 0.850, 0.356), SIMD3(0.580, 0.750, 0.317)],
+        [SIMD3(-0.415, 0.358, -0.837), SIMD3(0.383, 0.853, -0.355), SIMD3(0.578, 0.753, -0.314)],
+    ]
 
     /// 손바닥 틀: y는 손목 → 가운뎃손가락 뿌리, x는 집게 뿌리 → 새끼 뿌리, z는 둘에 수직
     private static func frame(wrist: SIMD3<Float>, index: SIMD3<Float>, pinky: SIMD3<Float>, middle: SIMD3<Float>) -> simd_float3x3? {
@@ -464,6 +642,20 @@ final class AvatarScene {
             return simd_quatf(angle: .pi, axis: simd_normalize(simd_cross(a, other)))
         }
         return simd_quatf(from: a, to: b)
+    }
+
+    /// 둘레 빛으로 쓰는 그림: 위(천장)는 따뜻하게 밝고, 가운데는 은은하고, 아래(바닥)는 어둡다
+    private static func surroundings() -> CGImage? {
+        let width = 64, height = 32
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+                CGColor(red: 1.0, green: 0.97, blue: 0.92, alpha: 1), CGColor(red: 0.78, green: 0.80, blue: 0.78, alpha: 1),
+                CGColor(red: 0.30, green: 0.34, blue: 0.31, alpha: 1),
+              ] as CFArray, locations: [0, 0.5, 1]) else { return nil }
+        // CGContext는 아래가 0이라, 위쪽(y가 큰 쪽)에서 밝은 색으로 시작한다
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: CGPoint(x: 0, y: 0), options: [])
+        return context.makeImage()
     }
 
     private static func color(_ hex: UInt32) -> PlatformColor {

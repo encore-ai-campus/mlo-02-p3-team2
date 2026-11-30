@@ -287,12 +287,18 @@ final class DeniedSource: FrameSource {
     // 손을 크게 보기 (KSL_BIG=낱말)
     if let word = ProcessInfo.processInfo.environment["KSL_BIG"], let motion = Demo.library[word]?.motion {
         let count = motion.frames.count
-        for step in 0..<8 {
-            let frame = min(count - 1, Int(Double(count - 1) * (0.05 + 0.125 * Double(step))))
-            shoot("큰_\(word)_\(step + 1)_f\(frame)", size: CGSize(width: 900, height: 970)) {
+        // KSL_BIG_SCALE=3이면 세 배로 크게 뽑는다 (손가락을 가까이 볼 때)
+        let scale = Double(ProcessInfo.processInfo.environment["KSL_BIG_SCALE"] ?? "1") ?? 1
+        let big = CGSize(width: 900 * scale, height: 970 * scale)
+        // KSL_BIG_FRAMES=0-11이면 그 프레임들을 하나씩 뽑는다 (손이 쥐어지는 과정을 볼 때)
+        let range = (ProcessInfo.processInfo.environment["KSL_BIG_FRAMES"] ?? "").split(separator: "-").compactMap { Int($0) }
+        let picks: [Int] = range.count == 2 ? Array(range[0]...min(range[1], count - 1))
+            : (0..<8).map { min(count - 1, Int(Double(count - 1) * (0.05 + 0.125 * Double($0)))) }
+        for (step, frame) in picks.enumerated() {
+            shoot("큰_\(word)_\(step + 1)_f\(frame)", size: big) {
                 ZStack {
                     Theme.board
-                    AvatarStill(motion: motion, frame: frame, size: CGSize(width: 900, height: 970))
+                    AvatarStill(motion: motion, frame: frame, size: big)
                 }
             }
         }

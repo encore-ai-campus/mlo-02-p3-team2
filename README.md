@@ -232,7 +232,7 @@ iOS·Android 앱 코드에서 두 가지를 정리했습니다. 인식 결과가
 | 기기 추론 | Core ML 모델을 기준값과 맞추기 위해 CPU 전용으로 실행. 클래스 순서·모델 버전·전처리 버전은 모델 메타데이터에서 읽음 | [SignClassifier.swift](mobile/ios/ios/KSLSign/Core/SignClassifier.swift#L12-L50) |
 | 좌우 보완 | 좌표를 좌우로 뒤집은 입력도 함께 판정해 낱말을 더 확실히 읽은 쪽을 사용. 왼손으로 한 동작도 같은 모델로 판정 | [HandMirror.swift](mobile/ios/ios-board/KSLBoard/Engine/HandMirror.swift#L6-L34) · [BoardModel.swift](mobile/ios/ios-board/KSLBoard/Engine/BoardModel.swift#L261-L284) |
 | 화면 상태 | `@Observable`·`@MainActor` 모델 하나가 카메라·읽기·번역 기록을 관리. 카메라가 필요한 화면이 떠 있을 때만 카메라를 켬 | [BoardModel.swift](mobile/ios/ios-board/KSLBoard/Engine/BoardModel.swift#L84-L116) |
-| 3D 본보기 | 관절 좌표를 뼈의 회전으로 바꾸는 규칙을 뼈 종류별 `Driver`로 정의(팔·손바닥·손가락 마디·아래팔 비틀림)해 SceneKit 뼈대를 구동 | [AvatarScene.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarScene.swift#L52-L66) · [AvatarMotion3D.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarMotion3D.swift#L4-L16) |
+| 3D 본보기 | 관절 좌표를 뼈의 회전으로 바꾸는 규칙을 뼈 종류별 `Driver`로 정의(팔·손바닥·손가락 마디·아래팔 비틀림)해 SceneKit 뼈대를 구동 | [AvatarScene.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarScene.swift#L52-L75) · [AvatarMotion3D.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarMotion3D.swift#L4-L16) |
 
 ```swift
 // BoardModel.swift · 그대로 읽은 것과 좌우를 뒤집은 것을 모두 판정해, 낱말을 더 확실하게 읽은 쪽을 쓴다
@@ -251,7 +251,7 @@ Android 앱은 React Native 껍데기 안의 WebView 한 페이지가 화면·�
 
 | 층 | 맡은 일 | 코드 |
 |---|---|---|
-| React Native 껍데기 | 카메라 권한 요청, 서버 전송 대행, 뒤로 단추, 화면 가장자리 여백 | [App.js](mobile/android/expo-board/App.js#L23-L60) |
+| React Native 껍데기 | 카메라 권한 요청, 서버 전송 대행, 뒤로 단추, 화면 가장자리 여백 | [App.js](mobile/android/expo-board/App.js#L23-L62) |
 | 화면 | 번역·학습·본보기·따라 하기·판정 상세·동의 화면을 한 페이지로 구현 | [ui.js](mobile/android/expo-board/web/ui.js#L467-L709) · [ui.css](mobile/android/expo-board/web/ui.css) |
 | 인식 페이지 | 카메라 → MediaPipe 검출(Web Worker) → 동작 구간 → 판정 결과 전달 | [page.html](mobile/android/expo-board/engine/page.html) |
 | 판정 엔진 | iOS와 같은 규격의 좌표 조립·전처리·GRU·좌우 보완 | [core.js](mobile/android/expo-board/engine/core.js) |
@@ -287,7 +287,7 @@ flowchart LR
 | GRU 직접 계산 | 변환한 가중치로 GRU와 출력층을 PyTorch와 같은 식으로 계산. 전처리는 `Math.fround`로 float32 연산을 맞춤 | [runModel](mobile/android/expo-board/engine/core.js#L123-L147) · [preprocess](mobile/android/expo-board/engine/core.js#L80-L115) |
 | 기준값 대조 | 전처리 30×177과 낱말별 확률을 기준값과 비교(허용 오차 1e-5·1e-4). 아이폰에서 꺼낸 샘플로 두 앱의 판정을 견주는 실행 옵션 포함 | [test_core.mjs](mobile/android/expo-board/tools/test_core.mjs#L17-L38) |
 | 검출 분리 | 손·몸 검출을 Web Worker 두 개에서 동시에 실행하고 프레임은 `ImageBitmap`을 넘겨(transfer) 복사 없이 전달. GPU 초기화가 실패하면 CPU로 전환 | [page.html](mobile/android/expo-board/engine/page.html#L83-L129) |
-| 네이티브 브리지 | 웹뷰 페이지는 기록 묶음만 넘기고, 서버 주소·키를 가진 React Native 쪽이 전송한 뒤 응답 코드만 돌려줌 | [App.js](mobile/android/expo-board/App.js#L44-L60) |
+| 네이티브 브리지 | 웹뷰 페이지는 기록 묶음만 넘기고, 서버 주소·키를 가진 React Native 쪽이 전송한 뒤 응답 코드만 돌려줌 | [App.js](mobile/android/expo-board/App.js#L44-L62) |
 
 ```js
 // tools/test_core.mjs · 엔진을 고치면 기준값과 같은지부터 확인한다
@@ -442,7 +442,7 @@ status = response.status;
 | 내구성 | 기록 1건을 파일 1개로 원자적 쓰기(`.atomic`). 앱을 껐다 켜도 남고 최대 5,000건까지 보관 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L287-L296) |
 | 동시성 | Outbox는 Swift `actor`. `flushing` 가드로 전송 루프는 한 번에 하나만 실행 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L116-L125) |
 | 재전송 간격 | 실패하면 2초부터 두 배씩, 최대 30초. 성공하면 간격 초기화 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L253-L278) |
-| 설정 분리 | 서버 주소·API 키는 저장소에 올리지 않는 설정 파일에서 읽음. 주소가 비어 있으면 보내지 않고 쌓기만 함 | [ServerConfig.swift](mobile/ios/ios-board/KSLBoard/Sync/ServerConfig.swift#L6-L29) · [server.config.example.json](mobile/android/expo-board/server.config.example.json) |
+| 설정 분리 | 서버 주소·API 키는 저장소에 올리지 않는 설정 파일에서 읽음. 주소가 비어 있으면 보내지 않고 쌓기만 함 | [ServerConfig.swift](mobile/ios/ios-board/KSLBoard/Sync/ServerConfig.swift#L6-L36) · [server.config.example.json](mobile/android/expo-board/server.config.example.json) |
 | 전송 이력 | 서버가 받은 기록의 event_id·HTTP 코드·시각을 `sent.log`에 최근 500건 보관. Kafka 오프셋·MongoDB 원장과 대조할 때 사용 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L192-L212) |
 | Android | 같은 정책을 JavaScript로 구현: 선저장, 2xx만 삭제, 거절된 묶음은 개별 전송, 30초마다 재전송 | [ui.js](mobile/android/expo-board/web/ui.js#L50-L108) |
 
