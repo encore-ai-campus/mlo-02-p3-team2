@@ -35,6 +35,8 @@ MediaPipe 좌표 추출·품질 검사와 kNN 학습 실험에서 시작해, 영
 - [기술 스택과 선택](#기술-스택과-선택)
 - [MediaPipe 개발과 모델 실험](#mediapipe-개발과-모델-실험)
 - [모델과 좌표 처리](#모델과-좌표-처리)
+- [모바일 앱 구현 코드](#모바일-앱-구현-코드)
+- [앱과 서버의 연결 방식](#앱과-서버의-연결-방식)
 - [학습 이벤트 수집](#학습-이벤트-수집)
 - [지연 이벤트와 재전송](#지연-이벤트와-재전송)
 - [MongoDB 저장과 최적화](#mongodb-저장과-최적화)
@@ -214,6 +216,144 @@ iOS는 SceneKit 3D 본보기를 회전해 볼 수 있습니다. Android는 해�
 Android 엔진·모델의 기준 데이터 1건으로 전처리와 확률을 재계산했습니다. 전처리 최대 절대 오차는 **2.384×10⁻⁷**, 확률 최대 절대 오차는 **7.645×10⁻⁸**로 제공 테스트의 허용 기준을 통과했고, 기대 단어 ‘감사’도 일치했습니다. 이 수치는 제공 단일 기준 입력의 계산 일치 결과입니다.
 
 [전처리 수식·좌우 선택·엔진 계산](docs/app-engine.md) · [재검증 결과 JSON](evidence/android-engine-reference.json)
+
+## 모바일 앱 구현 코드
+
+iOS·Android 앱 코드에서 두 가지를 정리했습니다. 인식 결과가 두 플랫폼에서 같게 나오도록 한 부분과, 학습 기록이 빠지지 않고 서버에 닿도록 한 부분입니다. 표의 링크는 해당 코드 줄로 이동합니다.
+
+### iOS · 카메라 프레임에서 낱말까지
+
+| 기술 구현 | 구현 내용 | 코드 |
+|---|---|---|
+| 좌표 조립 | 어깨 폭이 가장 큰 한 사람을 고르고, 그 사람 손목 가까이에 있는 손만 177값 슬롯에 배치. 뒤에 선 사람과 다른 사람의 손은 입력에서 제외 | [FrameBuilder.swift](mobile/ios/ios/KSLSign/Core/FrameBuilder.swift#L39-L74) |
+| 동작 구간 | 단추 방식과 자동 방식을 하나의 상태 기계로 구현. 자동은 손이 2프레임 연속 보이면 시작, 0.4초 안 보이면 종료. 동작 앞 1초를 함께 보관하고 3초에서 끊음 | [Segmenter.swift](mobile/ios/ios/KSLSign/Core/Segmenter.swift#L21-L112) |
+| 전처리 이식 | Python 전처리를 Swift로 이식. float32 연산 순서와 NumPy의 pairwise 합까지 같게 구현 | [Preprocess.swift](mobile/ios/ios/KSLSign/Core/Preprocess.swift#L16-L76) · [numpySum](mobile/ios/ios/KSLSign/Core/Preprocess.swift#L94-L115) |
+| 기기 추론 | Core ML 모델을 기준값과 맞추기 위해 CPU 전용으로 실행. 클래스 순서·모델 버전·전처리 버전은 모델 메타데이터에서 읽음 | [SignClassifier.swift](mobile/ios/ios/KSLSign/Core/SignClassifier.swift#L12-L50) |
+| 좌우 보완 | 좌표를 좌우로 뒤집은 입력도 함께 판정해 낱말을 더 확실히 읽은 쪽을 사용. 왼손으로 한 동작도 같은 모델로 판정 | [HandMirror.swift](mobile/ios/ios-board/KSLBoard/Engine/HandMirror.swift#L6-L34) · [BoardModel.swift](mobile/ios/ios-board/KSLBoard/Engine/BoardModel.swift#L261-L284) |
+| 화면 상태 | `@Observable`·`@MainActor` 모델 하나가 카메라·읽기·번역 기록을 관리. 카메라가 필요한 화면이 떠 있을 때만 카메라를 켬 | [BoardModel.swift](mobile/ios/ios-board/KSLBoard/Engine/BoardModel.swift#L84-L116) |
+| 3D 본보기 | 관절 좌표를 뼈의 회전으로 바꾸는 규칙을 뼈 종류별 `Driver`로 정의(팔·손바닥·손가락 마디·아래팔 비틀림)해 SceneKit 뼈대를 구동 | [AvatarScene.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarScene.swift#L52-L66) · [AvatarMotion3D.swift](mobile/ios/ios-board/KSLBoard/UI/Avatar/AvatarMotion3D.swift#L4-L16) |
+
+```swift
+// BoardModel.swift · 그대로 읽은 것과 좌우를 뒤집은 것을 모두 판정해, 낱말을 더 확실하게 읽은 쪽을 쓴다
+let straight = try classifier.predict(frames: clip.frames, times: clip.times, aspect: aspect,
+                                      start: clip.start, end: clip.end)
+let flipped = try classifier.predict(frames: HandMirror.frames(clip.frames), times: clip.times, aspect: aspect,
+                                     start: clip.start, end: clip.end)
+let other = classifier.classes.firstIndex(of: Reading.other)
+func best(_ p: [Float]) -> Float { p.enumerated().filter { $0.offset != other }.map(\.element).max() ?? 0 }
+let mirrored = best(flipped) > best(straight)
+```
+
+### Android · 같은 엔진을 JavaScript로
+
+| 기술 구현 | 구현 내용 | 코드 |
+|---|---|---|
+| 엔진 이식 | 좌표 조립·동작 구간·전처리·좌우 보완을 iOS와 같은 규격의 JavaScript 한 파일로 구현. 웹뷰 페이지와 Node 시험이 같은 파일을 사용 | [core.js](mobile/android/expo-board/engine/core.js) |
+| GRU 직접 계산 | 변환한 가중치로 GRU와 출력층을 PyTorch와 같은 식으로 계산. 전처리는 `Math.fround`로 float32 연산을 맞춤 | [runModel](mobile/android/expo-board/engine/core.js#L123-L147) · [preprocess](mobile/android/expo-board/engine/core.js#L80-L115) |
+| 기준값 대조 | 전처리 30×177과 낱말별 확률을 기준값과 비교(허용 오차 1e-5·1e-4). 아이폰에서 꺼낸 샘플로 두 앱의 판정을 견주는 실행 옵션 포함 | [test_core.mjs](mobile/android/expo-board/tools/test_core.mjs#L17-L38) |
+| 검출 분리 | 손·몸 검출을 Web Worker 두 개에서 동시에 실행하고 프레임은 `ImageBitmap`을 넘겨(transfer) 복사 없이 전달. GPU 초기화가 실패하면 CPU로 전환 | [page.html](mobile/android/expo-board/engine/page.html#L83-L129) |
+| 네이티브 브리지 | 웹뷰 페이지는 기록 묶음만 넘기고, 서버 주소·키를 가진 React Native 쪽이 전송한 뒤 응답 코드만 돌려줌 | [App.js](mobile/android/expo-board/App.js#L44-L60) |
+
+```js
+// tools/test_core.mjs · 엔진을 고치면 기준값과 같은지부터 확인한다
+const pre = KSL.preprocess(KSL.windowOf(clip), fx.aspect);
+check('전처리 (30×177)', Math.max(...fx.preprocessed.map((v, i) => Math.abs(v - pre[i]))), 1e-5);
+const p = KSL.predict(model, clip, fx.aspect);
+check('모델 확률', Math.max(...fx.probabilities.map((v, i) => Math.abs(v - p[i]))), 1e-4);
+```
+
+이 대조의 재검증 수치는 [전처리 이식과 기준값 검사](#전처리-이식과-기준값-검사)에 있습니다.
+
+### 시험 도구
+
+| 도구 | 확인하는 것 | 코드 |
+|---|---|---|
+| Outbox 단독 시험 | 기록을 쌓은 채 끈 뒤 다시 켰을 때 남은 기록이 모두 전송되는지 Mac에서 확인 | [synctest/main.swift](mobile/ios/ios-board/tools/synctest/main.swift) |
+| UI 전송 시험 | XCUITest로 번역·학습 화면을 실제로 조작해 기록이 서버까지 가는지 확인 | [SyncTests.swift](mobile/ios/ios-board/KSLBoardUITests/SyncTests.swift) |
+| 화면 순회 | 시뮬레이터에서 앱을 한 바퀴 조작하며 화면을 기록 | [TourTests.swift](mobile/ios/ios-board/KSLBoardUITests/TourTests.swift) |
+| 화면 렌더링 | 앱 화면 코드를 Mac에서 그림으로 렌더링해 배치·색·글을 확인 | [snapshots/main.swift](mobile/ios/ios-board/tools/snapshots/main.swift) |
+| 프레임 속도 시험 | 좌표를 느리게 읽거나 몸 좌표를 몇 장 유지했을 때 판정이 유지되는지 폰 샘플로 비교 | [test_slow_frames.mjs](mobile/android/expo-board/tools/test_slow_frames.mjs) · [test_pose_hold.mjs](mobile/android/expo-board/tools/test_pose_hold.mjs) |
+
+## 앱과 서버의 연결 방식
+
+앱이 아는 서버는 HTTPS 이벤트 API 하나입니다. 앱 코드에는 Kafka·MongoDB의 주소나 자격 증명이 없고, 카메라 영상도 보내지 않습니다. 앱은 기록을 기기에 먼저 저장하고, 서버가 받았다고 답한 기록만 지웁니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant APP as 화면 · 인식 엔진
+    participant OUT as Outbox<br/>(기기 저장소)
+    participant API as HTTPS API<br/>(Caddy · FastAPI)
+    participant KAFKA as Kafka
+    participant DB as Spark · MongoDB
+
+    APP->>OUT: 기록 1건 저장 (event_id, seq 부여)
+    Note over OUT: 1.5초 모아 최대 100건 묶음
+    OUT->>API: POST /v1/events + X-API-Key
+    API->>KAFKA: 입력 검증 후 발행
+    KAFKA-->>API: 발행 확인
+    API-->>OUT: HTTP 202
+    Note over OUT: 받았다고 답한 기록만 삭제, sent.log에 event_id 기록
+    Note over OUT,API: 응답이 없으면 기록을 남겨 두고<br/>2, 4, 8, 16, 30초 간격으로 재전송
+    KAFKA->>DB: 소비 후 event_id를 _id로 저장
+```
+
+### 응답에 따른 앱의 동작
+
+| 서버 응답 | 앱의 판단 | 앱의 동작 |
+|---|---|---|
+| 2xx | 받았다 | 기록 파일 삭제, 전송 이력에 event_id와 HTTP 코드 기록 |
+| 400 · 413 · 422 | 내용이 맞지 않는다 | 묶음을 한 건씩 다시 보내 맞지 않는 기록만 `rejected` 폴더로 분리. 나머지 기록은 정상 전송 |
+| 401 · 403 · 404 · 그 밖의 코드 | 설정이나 서버 상태의 문제 | 기록을 그대로 두고 2초부터 두 배씩, 최대 30초 간격으로 재전송 |
+| 응답 없음 | 서버에 닿지 못했다 | 위와 같음. 요청 제한 시간 15초 |
+
+```swift
+// Outbox.swift · 묶음에 틀린 기록이 하나라도 있으면 서버가 묶음 전체를 거절한다.
+// 멀쩡한 기록까지 버려지지 않게 한 건씩 다시 보내 틀린 것만 가려낸다
+for one in batch {
+    switch await post(Self.body(of: [one]), to: eventsURL) {
+    case .accepted(let code):
+        note([one], code: code)
+        try? FileManager.default.removeItem(at: one)
+        stats.sentEvents += 1
+        defaults.set(stats.sentEvents, forKey: "sync.sentEvents")
+    case .refused:
+        reject(one)
+    case .later(let later):
+        failed(later)
+        return
+    }
+}
+```
+
+Android는 웹뷰 페이지가 서버 주소와 키를 갖지 않도록, 전송을 React Native 쪽에 맡깁니다.
+
+```js
+// App.js · 학습 기록 묶음을 서버로 보내고 응답 코드를 페이지에 돌려준다. 서버 주소와 키는 페이지에 넘기지 않는다
+const response = await fetch(config.BaseURL + config.EventsPath, { method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-API-Key': config.APIKey }, body: m.body });
+status = response.status;
+```
+
+### 연결 규약과 구현
+
+| 항목 | 구현 | 코드 |
+|---|---|---|
+| 요청 | `POST /v1/events`, `X-API-Key` 헤더, 본문 `{ sent_at, count, events[] }`. 한 묶음 기본 100건 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L214-L251) |
+| 묶는 시점 | 기록이 생기면 1.5초 모았다가 전송. 앱을 켤 때와 30초마다 남은 기록을 다시 전송 | [SyncCenter.swift](mobile/ios/ios-board/KSLBoard/Sync/SyncCenter.swift#L96-L103) · [flushSoon](mobile/ios/ios-board/KSLBoard/Sync/SyncCenter.swift#L182-L190) |
+| 중복 기준 | `event_id`는 기록을 만들 때 한 번 정하고 재전송에서도 유지. 서버와 DB가 같은 기록을 가려내는 기준 | [SyncEvent.swift](mobile/ios/ios-board/KSLBoard/Sync/SyncEvent.swift#L16-L26) |
+| 누락 탐지 | `seq`는 기기에서 1씩 늘어나는 순번. 파일 이름이 `순번-event_id.json`이라 이름 순서가 곧 발생 순서 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L57-L62) |
+| 시각 | `event_time`(폰에서 일어난 시각)과 `sent_at`(묶음을 보낸 시각)을 분리. UTC ISO 8601, 밀리초 | [SyncEvent.swift](mobile/ios/ios-board/KSLBoard/Sync/SyncEvent.swift#L58-L62) |
+| 익명 식별 | `user_id`는 첫 실행 때 만든 UUID, `session_id`는 실행마다 새 UUID. `device`에는 기종 이름만 기록 | [SyncCenter.swift](mobile/ios/ios-board/KSLBoard/Sync/SyncCenter.swift#L74-L80) |
+| 학습 단위 연결 | `lesson_id`로 따라 하기 한 번의 시작·시도·결과·종료를 묶고, `reading_id`로 인식 결과와 사용자 확인을 연결 | [PracticeView.swift](mobile/ios/ios-board/KSLBoard/UI/PracticeView.swift#L95-L105) · [BoardModel.swift](mobile/ios/ios-board/KSLBoard/Engine/BoardModel.swift#L313-L333) |
+| 내구성 | 기록 1건을 파일 1개로 원자적 쓰기(`.atomic`). 앱을 껐다 켜도 남고 최대 5,000건까지 보관 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L287-L296) |
+| 동시성 | Outbox는 Swift `actor`. `flushing` 가드로 전송 루프는 한 번에 하나만 실행 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L116-L125) |
+| 재전송 간격 | 실패하면 2초부터 두 배씩, 최대 30초. 성공하면 간격 초기화 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L253-L278) |
+| 설정 분리 | 서버 주소·API 키는 저장소에 올리지 않는 설정 파일에서 읽음. 주소가 비어 있으면 보내지 않고 쌓기만 함 | [ServerConfig.swift](mobile/ios/ios-board/KSLBoard/Sync/ServerConfig.swift#L6-L29) · [server.config.example.json](mobile/android/expo-board/server.config.example.json) |
+| 전송 이력 | 서버가 받은 기록의 event_id·HTTP 코드·시각을 `sent.log`에 최근 500건 보관. Kafka 오프셋·MongoDB 원장과 대조할 때 사용 | [Outbox.swift](mobile/ios/ios-board/KSLBoard/Sync/Outbox.swift#L192-L212) |
+| Android | 같은 정책을 JavaScript로 구현: 선저장, 2xx만 삭제, 거절된 묶음은 개별 전송, 30초마다 재전송 | [ui.js](mobile/android/expo-board/web/ui.js#L50-L108) |
+
+이벤트 종류와 필드는 아래 [학습 이벤트 수집](#학습-이벤트-수집)과 [데이터 계약](docs/data-contract.md)에, 실제 폰에서 관측한 재전송은 [지연 이벤트와 재전송](#지연-이벤트와-재전송)에 이어집니다.
 
 ## 학습 이벤트 수집
 
@@ -426,7 +566,7 @@ Spark 시제품은 foreachBatch에서 이벤트의 종류·버전·필수 ID를 
 |---|---|---|
 | **신경호** | 데이터·파이프라인 개발 및 DB | 녹화·MediaPipe 좌표 처리·손 배정·특징 변환·kNN 실험, 영상 작업·Kafka·Spark·복구 실습, MongoDB·PrivateLink·TLS 연결, 원장 대조·조회 인덱스·DB 예외 시험 |
 | **이종연** | 메인 서버 | AWS EC2·Docker·Caddy HTTPS, FastAPI 인증·입력 검증, Kafka·Spark 상시 작업, 학습 지표·재처리·재시작 운영 |
-| **김형준** | 앱 개발 | iOS·Android 앱, MediaPipe·r0006 추론 연동, 전처리·학습 UI·본보기, Outbox·재전송, 이벤트 규격·실기기 전송 확인 |
+| **김형준** | 앱 개발 | iOS·Android 앱, MediaPipe·r0006 추론 연동, 전처리·학습 UI·본보기, Outbox·재전송, 이벤트 규격·실기기 전송 확인 · [구현 코드](#모바일-앱-구현-코드) · [서버 연결](#앱과-서버의-연결-방식) |
 
 협업의 공통 추적 키는 event_id입니다. 앱의 전송 로그와 HTTP 응답, 서버의 Kafka 파티션·오프셋, DB 원장의 ID·원문을 함께 대조해 수신·처리·저장 구간을 검증했습니다.
 
